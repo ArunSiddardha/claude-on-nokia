@@ -9,7 +9,7 @@ Video: https://youtu.be/4hREqIuIBCc
 ## Before you try it
 
 - The working project was tested on one phone, a Nokia 2660 Flip TA-1480, with one Mac (Apple silicon). Other versions of the 2660 may use different parts.
-- This is a cleaned-up copy of it. This copy builds, but it has not been tested with the phone or with a live voice question yet.
+- The phone app here is the same build we tested and used in the video. The Mac code was tidied up for sharing after that, so open an issue if something doesn't work.
 - Use only a phone you own, and one you can afford to lose. This is at your own risk.
 - These scripts never write to the phone's storage. The tools they use can, so don't run other `spd_dump` commands unless you know what they do.
 - Calls and texts don't work while the app is running.
