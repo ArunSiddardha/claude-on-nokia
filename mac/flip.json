@@ -1,0 +1,12 @@
+{
+  "flip_pin": 45,
+  "closed": 0,
+  "speaker": "nokia",
+  "mic": "mac",
+  "mic_gain": 5,
+  "mac_mic": "default",
+  "voice": "Samantha",
+  "claude_model": "sonnet",
+  "whisper_model": "~/.local/share/whisper/ggml-large-v3-turbo.bin",
+  "words": "Talking to Claude through a Nokia flip phone. Claude, Nokia."
+}

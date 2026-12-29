@@ -1,0 +1,287 @@
+diff --git a/pack_reloc/pack_reloc.c b/pack_reloc/pack_reloc.c
+index 20b9be4..f6d231c 100644
+--- a/pack_reloc/pack_reloc.c
++++ b/pack_reloc/pack_reloc.c
+@@ -3,7 +3,7 @@
+ #include <stdlib.h>
+ #include <stdint.h>
+ 
+-#include <elf.h>
++#include "elf.h"
+ 
+ #define ERR_EXIT(...) \
+ 	do { fprintf(stderr, "!!! " __VA_ARGS__); exit(1); } while (0)
+diff --git a/ums9117/entry.c b/ums9117/entry.c
+index e26f419..d0fd10d 100644
+--- a/ums9117/entry.c
++++ b/ums9117/entry.c
+@@ -112,6 +112,10 @@ void entry_main(char *image_addr, uint32_t image_size, uint32_t bss_size) {
+ 
+ 	memset(image_addr + image_size, 0, bss_size);
+ 
++#if FLIP_CHAIN
++	if (MEM4(0x80008000) == 0x464c4950) MEM4(0x80008000) = 0;	/* started by the last version: USB is up */
++	else
++#endif
+ #if LIBC_SDIO < 3
+ 	{
+ 		static const uint8_t fdl_ack[8] = {
+diff --git a/ums9117/start.s b/ums9117/start.s
+index 7e20293..c4f1b18 100644
+--- a/ums9117/start.s
++++ b/ums9117/start.s
+@@ -36,12 +36,12 @@ CODE32_FN _start
+ 	ldr	r1, 4f
+ 	adr	r0, _start
+ 	subs	r2, r0, r2
+-	push	{r0-r1}
++	ldr	r3, 5f		// sizes must be read before apply_reloc shifts them
++	push	{r0-r1, r3-r4}
+ 	add	r1, r0
+ 	blne	apply_reloc
+-	pop	{r0-r1}
++	pop	{r0-r3}		// r2 = bss size
+ 
+-	ldr	r2, 5f
+ 	ldr	pc, 2f
+ 2:	.long	entry_main
+ 1:	.long	__stack_bottom
+diff --git a/ums9117/syscode.c b/ums9117/syscode.c
+index 3bd8786..ae977e9 100644
+--- a/ums9117/syscode.c
++++ b/ums9117/syscode.c
+@@ -592,6 +592,56 @@ void sys_framebuffer(void *base) {
+ 	LCDC_BASE->img.ctrl |= 1;
+ }
+ 
++/* FLIP */
++#if !TWO_STAGE
++int sys_gpio_bank(unsigned bank) {
++	return MEM4(GPIO_BASE + (bank << 7)) & 0xffff;
++}
++
++/* Two SPI panels share one bus: 0 = inside (GC9307), 1 = outside (GC9104).
++ * Draws one full frame and returns once it has left the bus. */
++void sys_lcd_show(int back, void *fb, int reinit) {
++	static int8_t cur = 0;
++	static uint8_t ready = 1;
++	static const uint8_t no_cmd[] = { LCM_END };
++	lcdc_base_t *lcdc = LCDC_BASE;
++	struct sys_display *disp = &sys_data.display;
++	spi_base_t *spi = (spi_base_t*)sys_data.spi;
++
++	if (!spi) FATAL();
++	while (!(spi->sts2 & 1 << 7));	// TXF_REAL_EMPTY
++	while (spi->sts2 & 1 << 8);	// BUSY
++
++	if (cur != back || reinit) {
++		lcd_config_t lcd = *lcd_find_conf(back ? 0x9104 : 0x9307, 1);
++		spi->ctl7 &= ~(1 << 14);	// RGB565_EN
++		spi_set_chnl_len(spi, 8);
++		gpio_set(0x28, 0, back);
++		gpio_set(0x5f, 0, !back);
++		sys_wait_us(20);
++		if ((ready >> back & 1) && !reinit) lcd.cmd_init = no_cmd;
++		sys_data.mac = 0;
++		lcd_init(&lcd);
++		ready |= 1 << back;
++		cur = back;
++
++		disp->w2 = disp->w1; disp->h2 = disp->h1;
++		lcdc->disp_size = disp->w1 | disp->h1 << 16;
++		lcdc->lcm_size = disp->w1 | disp->h1 << 16;
++		lcdc->img.pitch = disp->w1;
++		lcdc->img.size_xy = disp->w1 | disp->h1 << 16;
++		lcdc->img.disp_xy = 0;
++		spi_refresh_init(sys_data.spi);
++	}
++	sys_framebuffer(fb);
++	sys_start_refresh();
++	sys_wait_refresh();
++	lcdc->irq.en &= ~1;
++	while (!(spi->sts2 & 1 << 7));
++	while (spi->sts2 & 1 << 8);
++}
++#endif
++
+ void eic_mask_or(unsigned val) {
+ 	uint32_t addr = 0x40608280;
+ 	// EIC_DBNC_DMSK
+@@ -607,7 +657,7 @@ int eic_read(void) {
+ #define EIC_PB 1
+ 
+ int keypad_read_pb(void) {
+-	return eic_read() >> EIC_PB ^ 1;
++	return (eic_read() >> EIC_PB & 1) ^ 1;
+ }
+ 
+ static void eic_enable(void) {
+diff --git a/ums9117/usbio.c b/ums9117/usbio.c
+index e009f8c..eae83b1 100644
+--- a/ums9117/usbio.c
++++ b/ums9117/usbio.c
+@@ -6,9 +6,16 @@ void invalidate_dcache_range(void *start, void *end);
+ 
+ #define USB_BUFSIZE 12800
+ 
++#if FLIP_CHAIN
++/* kept outside the image, so a new version can take over the running link */
++#define usb_recv_buf ((uint8_t*)0x80020000)
++#define usb_recv_trans (*(usb_trans_t*)0x80024000)
++#define usb_size64 (*(volatile uint32_t*)0x80024040)
++#else
+ static char usb_size64; // max bulk size
+-unsigned usb_recv_idx, usb_recv_len;
+ static uint8_t usb_recv_buf[USB_BUFSIZE] ALIGN(64);
++#endif
++unsigned usb_recv_idx, usb_recv_len;
+ 
+ typedef struct {
+ 	void *ptr;
+@@ -17,7 +24,9 @@ typedef struct {
+ } usb_trans_t;
+ 
+ static usb_trans_t usb_send_trans ALIGN(16);
++#if !FLIP_CHAIN
+ static usb_trans_t usb_recv_trans ALIGN(16);
++#endif
+ 
+ static void usr_start_recv(void) {
+ 	uint32_t b = 0x20201be0 + (15 + 6) * 32;
+diff --git a/fpdoom/include/malloc.h b/fpdoom/include/malloc.h
+new file mode 100644
+index 0000000..f15247c
+--- /dev/null
++++ b/fpdoom/include/malloc.h
+@@ -0,0 +1,19 @@
++#ifndef _MALLOC_H
++#define _MALLOC_H
++
++#include <stddef.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++void *malloc(size_t size);
++void free(void *ptr);
++void *calloc(size_t nmemb, size_t size);
++void *realloc(void *ptr, size_t size);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif /* _MALLOC_H */
+diff --git a/fpdoom/include/string.h b/fpdoom/include/string.h
+new file mode 100644
+index 0000000..24bd0d2
+--- /dev/null
++++ b/fpdoom/include/string.h
+@@ -0,0 +1,35 @@
++#ifndef __STRING_H
++#define __STRING_H
++
++#include <stddef.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++void *memcpy(void *dest, const void *src, size_t n);
++void *memmove(void *dest, const void *src, size_t n);
++void *memset(void *s, int c, size_t n);
++int memcmp(const void *s1, const void *s2, size_t n);
++void *memchr(const void *s, int c, size_t n);
++
++size_t strlen(const char *s);
++int strcmp(const char *s1, const char *s2);
++int strncmp(const char *s1, const char *s2, size_t n);
++char *strcpy(char *dest, const char *src);
++char *strncpy(char *dest, const char *src, size_t n);
++char *strcat(char *dest, const char *src);
++char *strncat(char *dest, const char *src, size_t n);
++char *strchr(const char *s, int c);
++char *strrchr(const char *s, int c);
++char *strstr(const char *haystack, const char *needle);
++char *strdup(const char *s);
++
++int strcasecmp(const char *s1, const char *s2);
++int strncasecmp(const char *s1, const char *s2, size_t n);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif /* __STRING_H */
+diff --git a/pack_reloc/elf.h b/pack_reloc/elf.h
+new file mode 100644
+index 0000000..65c9369
+--- /dev/null
++++ b/pack_reloc/elf.h
+@@ -0,0 +1,65 @@
++#ifndef _ELF_H
++#define _ELF_H
++
++#include <stdint.h>
++
++#define EI_NIDENT 16
++#define ELFMAG "\177ELF"
++#define SELFMAG 4
++
++typedef uint16_t Elf32_Half;
++typedef uint32_t Elf32_Word;
++typedef int32_t  Elf32_Sword;
++typedef uint32_t Elf32_Addr;
++typedef uint32_t Elf32_Off;
++
++typedef struct {
++	unsigned char e_ident[EI_NIDENT];
++	Elf32_Half    e_type;
++	Elf32_Half    e_machine;
++	Elf32_Word    e_version;
++	Elf32_Addr    e_entry;
++	Elf32_Off     e_phoff;
++	Elf32_Off     e_shoff;
++	Elf32_Word    e_flags;
++	Elf32_Half    e_ehsize;
++	Elf32_Half    e_phentsize;
++	Elf32_Half    e_phnum;
++	Elf32_Half    e_shentsize;
++	Elf32_Half    e_shnum;
++	Elf32_Half    e_shstrndx;
++} Elf32_Ehdr;
++
++typedef struct {
++	Elf32_Word    sh_name;
++	Elf32_Word    sh_type;
++	Elf32_Word    sh_flags;
++	Elf32_Addr    sh_addr;
++	Elf32_Off     sh_offset;
++	Elf32_Word    sh_size;
++	Elf32_Word    sh_link;
++	Elf32_Word    sh_info;
++	Elf32_Word    sh_addralign;
++	Elf32_Word    sh_entsize;
++} Elf32_Shdr;
++
++#define SHT_RELA 4
++#define SHT_REL  9
++
++typedef struct {
++	Elf32_Addr r_offset;
++	Elf32_Word r_info;
++} Elf32_Rel;
++
++typedef struct {
++	Elf32_Addr  r_offset;
++	Elf32_Word  r_info;
++	Elf32_Sword r_addend;
++} Elf32_Rela;
++
++#define ELF32_R_SYM(val)  ((val) >> 8)
++#define ELF32_R_TYPE(val) ((val) & 0xff)
++
++#define R_ARM_RELATIVE 23
++
++#endif /* _ELF_H */

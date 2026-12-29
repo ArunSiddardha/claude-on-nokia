@@ -1,0 +1,25 @@
+{
+  "sessions": [
+    {
+      "title": "Fix the login page",
+      "state": "waiting",
+      "updated": "2026-01-01T09:00:00+00:00",
+      "detail": "Asks which button colour to use"
+    },
+    {
+      "title": "Write the tests",
+      "state": "working"
+    }
+  ],
+  "jobs": [
+    {
+      "name": "nightly-build",
+      "status": "running"
+    },
+    {
+      "name": "backup",
+      "status": "failed",
+      "error": "Disk full"
+    }
+  ]
+}

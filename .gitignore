@@ -1,0 +1,16 @@
+# Built or downloaded
+tools/
+.venv/
+__pycache__/
+
+# Yours: phone files, questions, notes and logs
+workdir/
+preview/
+voice/
+notes/
+*.bin
+*.pcm
+*.wav
+*.aiff
+*.log
+.DS_Store
