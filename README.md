@@ -100,7 +100,7 @@ This only works because other people did the hard part first.
 
 - [ilyakurdyukov](https://github.com/ilyakurdyukov) wrote [spreadtrum_flash](https://github.com/ilyakurdyukov/spreadtrum_flash) and [fpdoom](https://github.com/ilyakurdyukov/fpdoom)
 - BrownCoatJustice tested and wrote down how to connect to this phone in [spreadtrum_flash issue 44](https://github.com/ilyakurdyukov/spreadtrum_flash/issues/44)
-- theaperturecat reported and tested the screen problem with the author in [fpdoom issue 26](https://github.com/ilyakurdyukov/fpdoom/issues/26)
+- theaperturecat got fpdoom running on a Nokia 2660 (TA-1474) with the author in [fpdoom issue 26](https://github.com/ilyakurdyukov/fpdoom/issues/26)
 - [maxmaster55](https://github.com/maxmaster55/ums9117-linux) wrote the Linux audio driver that `phone/flip/sound.c` follows
 
 ## Licence
